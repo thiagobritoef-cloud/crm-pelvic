@@ -471,6 +471,7 @@ var dragId=null, lastSync=0;
 // IDs excluidos localmente — impede o merge de reinseri-los
 var deletedIds={};
 try{var _d=localStorage.getItem('pelvic_deleted');if(_d)JSON.parse(_d).forEach(function(id){deletedIds[id]=true;});}catch(e){}
+var gsInitialized=false; // flag para substituir demos na primeira carga do Sheets
 
 // ── DEMO DATA ─────────────────────────────────────────────────
 function initDemo(){
@@ -546,31 +547,33 @@ function loadFromSheets(){
   setSyncStatus('syncing','Carregando...');
   gsGet().then(function(data){
     if(data&&data.leads){
-      // Merge: para cada lead do Sheets, só substitui se nao existe localmente
-      // ou se a versao do Sheets é mais recente (ultimoFollowUp mais novo)
-      var sheetsMap={};
-      data.leads.forEach(function(l){sheetsMap[l.id]=l;});
+      var sheetsLeads=data.leads.filter(function(l){return !deletedIds[l.id];});
 
-      // Leads locais que existem: manter o mais recente
-      var merged=leads.map(function(local){
+      if(!gsInitialized){
+        // Primeira carga — substitui demos pelos dados reais
+        gsInitialized=true;
+        leads=sheetsLeads;
+        render();
+        setSyncStatus('ok','Sincronizado');
+        lastSync=Date.now();
+        return;
+      }
+
+      // Cargas seguintes — merge mantendo versao mais recente
+      var sheetsMap={};
+      sheetsLeads.forEach(function(l){sheetsMap[l.id]=l;});
+      var merged=leads.filter(function(l){return !deletedIds[l.id];}).map(function(local){
         var remote=sheetsMap[local.id];
-        if(!remote) return local; // só existe local, manter
-        // comparar por ultimoFollowUp
+        if(!remote)return local;
         var dLocal=local.ultimoFollowUp||local.primeiroContato||'';
         var dRemote=remote.ultimoFollowUp||remote.primeiroContato||'';
-        return dLocal>=dRemote ? local : remote;
+        return dLocal>=dRemote?local:remote;
       });
-
-      // Leads que só existem no Sheets (criados por outra pessoa)
-      // mas ignora os que foram excluidos localmente
       var localIds={};
       leads.forEach(function(l){localIds[l.id]=true;});
-      data.leads.forEach(function(l){
-        if(!localIds[l.id] && !deletedIds[l.id]) merged.push(l);
+      sheetsLeads.forEach(function(l){
+        if(!localIds[l.id])merged.push(l);
       });
-      // Também filtra os excluidos do merged
-      merged=merged.filter(function(l){return !deletedIds[l.id];});
-
       leads=merged;
       render();
       setSyncStatus('ok','Sincronizado');

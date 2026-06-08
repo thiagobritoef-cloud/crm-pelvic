@@ -495,8 +495,15 @@ function initDemo(){
 }
 
 // ── GOOGLE SHEETS ─────────────────────────────────────────────
-function getGsUrl(){try{return localStorage.getItem('pelvic_gs_url')||'';}catch(e){return '';}}
-function setGsUrl(u){try{localStorage.setItem('pelvic_gs_url',u);}catch(e){}}
+// URL fixa — nao depende de configuracao por dispositivo
+var GS_URL_FIXED='https://script.google.com/macros/s/AKfycbyFpncOwsQetw7VItkwLv422qOPqXmMGd4LlEeVSlTFvQXVrLVBDLI-nf97rYewxAmD/exec';
+function getGsUrl(){
+  try{return localStorage.getItem('pelvic_gs_url')||GS_URL_FIXED;}
+  catch(e){return GS_URL_FIXED;}
+}
+function setGsUrl(u){
+  try{localStorage.setItem('pelvic_gs_url',u);}catch(e){}
+}
 function setSyncStatus(state,label){
   var dot=$('sync-dot'),lbl=$('sync-label');
   if(!dot||!lbl)return;

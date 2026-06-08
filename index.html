@@ -475,15 +475,8 @@ var gsInitialized=false; // flag para substituir demos na primeira carga do Shee
 
 // ── DEMO DATA ─────────────────────────────────────────────────
 function initDemo(){
-  leads=[
-    {id:uid(),nome:'Ana Carolina',telefone:'61991234567',dor:'Incontinencia urinaria pos-parto',tratamento:'Fisioterapia pelvica',objecoes:'Preco alto',status:'Interesse - Nao Fechou',temperatura:'Quente',primeiroContato:dago(5),ultimoFollowUp:dago(1),proximoFollowUp:today(),valor:1800,responsavel:'Juliana',notas:'Mae de 8 meses.',proximaAcao:'Enviar proposta com parcelamento',fase:'Proposta',historico:[{data:dago(5),autor:'Juliana',nota:'Primeiro contato via Instagram.'},{data:dago(1),autor:'Juliana',nota:'Hesitou no preco.'}]},
-    {id:uid(),nome:'Fernanda Lima',telefone:'61998765432',dor:'Dor pelvica cronica',tratamento:'Disfuncao pelvica',objecoes:'Marido nao sabe',status:'Aguardando Resposta',temperatura:'Morno',primeiroContato:dago(2),ultimoFollowUp:dago(2),proximoFollowUp:today(),valor:1200,responsavel:'Carla',notas:'Veio por indicacao.',proximaAcao:'Ligar no almoco',fase:'Primeiro contato',historico:[{data:dago(2),autor:'Carla',nota:'Chegou pelo site.'}]},
-    {id:uid(),nome:'Patricia Mendes',telefone:'61987654321',dor:'Diastase abdominal',tratamento:'Reabilitacao pos-parto',objecoes:'Comparando precos',status:'Lead Esfriou',temperatura:'Frio',primeiroContato:dago(14),ultimoFollowUp:dago(7),proximoFollowUp:dago(3),valor:900,responsavel:'Juliana',notas:'Sem resposta.',proximaAcao:'Ultima tentativa',fase:'Negociacao',historico:[{data:dago(14),autor:'Juliana',nota:'Primeiro contato.'},{data:dago(7),autor:'Juliana',nota:'Sem resposta.'}]},
-    {id:uid(),nome:'Beatriz Rodrigues',telefone:'61994561234',dor:'Preparacao para o parto',tratamento:'Fisioterapia obstetrica',objecoes:'',status:'Fechado',temperatura:'Quente',primeiroContato:dago(8),ultimoFollowUp:dago(1),proximoFollowUp:'',valor:2400,responsavel:'Carla',notas:'Pacote premium.',proximaAcao:'Confirmar sessao',fase:'Fechado',historico:[{data:dago(1),autor:'Carla',nota:'FECHOU!'}]},
-    {id:uid(),nome:'Renata Borges',telefone:'61981234567',dor:'Vaginismo',tratamento:'Tratamento vaginismo',objecoes:'Vergonha',status:'Interesse - Nao Fechou',temperatura:'Morno',primeiroContato:dago(4),ultimoFollowUp:dago(4),proximoFollowUp:dago(1),valor:1500,responsavel:'Juliana',notas:'Muito timida.',proximaAcao:'Enviar depoimentos',fase:'Educacao',historico:[{data:dago(4),autor:'Juliana',nota:'Contato pelo direct.'}]},
-  ];
+  leads=[];
 }
-initDemo();
 
 // ── GOOGLE SHEETS ─────────────────────────────────────────────
 function getGsUrl(){try{return localStorage.getItem('pelvic_gs_url')||'';}catch(e){return '';}}
@@ -547,34 +540,20 @@ function loadFromSheets(){
   setSyncStatus('syncing','Carregando...');
   gsGet().then(function(data){
     if(data&&data.leads){
-      var sheetsLeads=data.leads.filter(function(l){return !deletedIds[l.id];});
+      // Pega leads do Sheets, filtra excluidos localmente
+      var remote=data.leads.filter(function(l){return !deletedIds[l.id];});
 
-      if(!gsInitialized){
-        // Primeira carga — substitui demos pelos dados reais
-        gsInitialized=true;
-        leads=sheetsLeads;
-        render();
-        setSyncStatus('ok','Sincronizado');
-        lastSync=Date.now();
-        return;
-      }
+      // Adiciona leads criados localmente que ainda nao foram ao Sheets
+      // (recém criados, aguardando confirmacao do save)
+      var remoteIds={};
+      remote.forEach(function(l){remoteIds[l.id]=true;});
+      leads.forEach(function(l){
+        if(!remoteIds[l.id]&&!deletedIds[l.id]&&l._pendingSave){
+          remote.push(l);
+        }
+      });
 
-      // Cargas seguintes — merge mantendo versao mais recente
-      var sheetsMap={};
-      sheetsLeads.forEach(function(l){sheetsMap[l.id]=l;});
-      var merged=leads.filter(function(l){return !deletedIds[l.id];}).map(function(local){
-        var remote=sheetsMap[local.id];
-        if(!remote)return local;
-        var dLocal=local.ultimoFollowUp||local.primeiroContato||'';
-        var dRemote=remote.ultimoFollowUp||remote.primeiroContato||'';
-        return dLocal>=dRemote?local:remote;
-      });
-      var localIds={};
-      leads.forEach(function(l){localIds[l.id]=true;});
-      sheetsLeads.forEach(function(l){
-        if(!localIds[l.id])merged.push(l);
-      });
-      leads=merged;
+      leads=remote;
       render();
       setSyncStatus('ok','Sincronizado');
       lastSync=Date.now();
@@ -584,9 +563,13 @@ function loadFromSheets(){
 function saveToSheets(lead, attempt){
   if(!getGsUrl())return;
   attempt = attempt||1;
+  lead._pendingSave = true; // marca como pendente
   setSyncStatus('syncing','Salvando...');
-  gsPost({action:'upsert',lead:lead}).then(function(data){
+  var leadToSend = Object.assign({},lead);
+  delete leadToSend._pendingSave; // nao envia flag ao Sheets
+  gsPost({action:'upsert',lead:leadToSend}).then(function(data){
     if(data&&data.ok){
+      lead._pendingSave = false; // confirmado
       setSyncStatus('ok','Salvo ✓');
     } else {
       setSyncStatus('err','Erro');

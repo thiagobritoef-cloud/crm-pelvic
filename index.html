@@ -269,6 +269,7 @@ html,body{height:100%;font-family:'Inter',sans-serif;background:var(--bg);color:
       <div class="login-field"><label>Nome completo</label><input type="text" id="reg-name" placeholder="Seu nome"></div>
       <div class="login-field"><label>Email</label><input type="email" id="reg-email" placeholder="seu@email.com"></div>
       <div class="login-field"><label>Senha</label><input type="password" id="reg-pass" placeholder="Mínimo 6 caracteres"></div>
+      <div class="login-field" id="reg-clinics-wrap" style="display:none"><label>Clínica(s) onde atua</label><div id="reg-clinics" style="display:flex;flex-direction:column;gap:4px;font-size:13px"></div></div>
       <div class="login-field">
         <label>Função</label>
         <select id="reg-role" style="background:var(--bg);border:1px solid var(--border);border-radius:var(--rs);padding:10px;font-family:'Inter',sans-serif;font-size:13px;outline:none;width:100%">
@@ -359,6 +360,7 @@ html,body{height:100%;font-family:'Inter',sans-serif;background:var(--bg);color:
         <div class="fg2">
           <div class="fg"><span class="fl">Nome <span class="req">*</span></span><input class="fi" id="f-nome" placeholder="Nome completo"><div class="field-err" id="err-nome">Campo obrigatório</div></div>
           <div class="fg"><span class="fl">Telefone <span class="req">*</span></span><input class="fi" id="f-tel" placeholder="(61) 9 0000-0000"><div class="field-err" id="err-tel">Campo obrigatório</div></div>
+          <div class="fg" id="clinic-fg" style="display:none"><span class="fl">Clínica <span class="req">*</span></span><select class="fsi" id="f-clinica"></select><div class="field-err" id="err-clinica">Campo obrigatório</div></div>
           <div class="fg"><span class="fl">De onde veio <span class="req">*</span></span>
             <select class="fsi" id="f-origem">
               <option value="">Selecione...</option>
@@ -560,6 +562,28 @@ var dragId=null,lastSync=0;
 var deletedIds={};
 try{var _d=localStorage.getItem('pelvic_deleted');if(_d)JSON.parse(_d).forEach(function(id){deletedIds[id]=true;});}catch(e){}
 var currentUser=null;
+// ── CLÍNICAS / PERMISSÕES ─────────────────────────────────────
+var CLINICS_KEY='pelvic_clinics',ACTIVE_KEY='pelvic_active_clinic';
+function getClinics(){try{return JSON.parse(localStorage.getItem(CLINICS_KEY)||'[]');}catch(e){return[];}}
+function saveClinics(c){try{localStorage.setItem(CLINICS_KEY,JSON.stringify(c));}catch(e){}}
+var activeClinic='';try{activeClinic=localStorage.getItem(ACTIVE_KEY)||'';}catch(e){}
+function userClinics(){
+  var all=getClinics();if(!currentUser)return[];
+  if(currentUser.role==='gestor')return all;
+  var ids=currentUser.clinicas||[];
+  return all.filter(function(c){return ids.indexOf(c.id)>=0;});
+}
+function clinicName(id){var c=getClinics().find(function(x){return x.id===id;});return c?c.nome:'';}
+function vl(){
+  if(!getClinics().length)return leads;
+  var ids=userClinics().map(function(c){return c.id;});
+  var isG=currentUser&&currentUser.role==='gestor';
+  return leads.filter(function(l){
+    if(!l.clinicaId)return isG&&!activeClinic;
+    if(ids.indexOf(l.clinicaId)<0)return false;
+    return !activeClinic||l.clinicaId===activeClinic;
+  });
+}
 // ── AUTH ──────────────────────────────────────────────────────
 var USERS_KEY='pelvic_users';
 var SESSION_KEY='pelvic_session';
@@ -570,7 +594,7 @@ function saveSession(u){try{localStorage.setItem(SESSION_KEY,JSON.stringify(u));
 function clearSession(){try{localStorage.removeItem(SESSION_KEY);}catch(e){}}
 function initAuth(){
   var session=getSession();
-  if(session){currentUser=session;showApp();}
+  if(session){var fresh=getUsers().find(function(u){return u.id===session.id;});currentUser=fresh||session;showApp();}
   else{showLogin();}
 }
 function showLogin(){
@@ -593,7 +617,11 @@ function logout(){
   leads=[];showLogin();
 }
 // Login handlers
-$('show-register').addEventListener('click',function(){$('login-form').style.display='none';$('register-form').style.display='block';});
+function fillRegClinics(){
+  var cs=getClinics();$('reg-clinics-wrap').style.display=cs.length?'flex':'none';
+  $('reg-clinics').innerHTML=cs.map(function(c){return'<label style="font-weight:400"><input type="checkbox" value="'+esc(c.id)+'"> '+esc(c.nome)+'</label>';}).join('');
+}
+$('show-register').addEventListener('click',function(){fillRegClinics();$('login-form').style.display='none';$('register-form').style.display='block';});
 $('show-login').addEventListener('click',function(){$('register-form').style.display='none';$('login-form').style.display='block';});
 $('login-btn').addEventListener('click',function(){
   var email=$('login-email').value.trim();
@@ -613,7 +641,9 @@ $('register-btn').addEventListener('click',function(){
   if(pass.length<6){showLoginErr('Senha deve ter pelo menos 6 caracteres.');return;}
   var users=getUsers();
   if(users.find(function(u){return u.email===email;})){showLoginErr('Email já cadastrado.');return;}
-  var user={id:uid(),name:name,email:email,pass:btoa(pass),role:role};
+  if(!users.length)role='gestor';else if(role==='gestor')role='recepcao';
+  var clin=[].slice.call(document.querySelectorAll('#reg-clinics input:checked')).map(function(i){return i.value;});
+  var user={id:uid(),name:name,email:email,pass:btoa(pass),role:role,clinicas:clin};
   users.push(user);saveUsers(users);
   currentUser=user;saveSession(user);showApp();
 });
@@ -701,7 +731,7 @@ function hideLoading(){
   if(ls){ls.classList.add('hidden');setTimeout(function(){ls.style.display='none';},400);}
 }
 function updateFollowBadge(){
-  var n=leads.filter(isFollowDue).length;
+  var n=vl().filter(isFollowDue).length;
   var badge=$('fu-badge');
   if(badge){badge.textContent=n;badge.style.display=n>0?'block':'none';}
 }
@@ -713,6 +743,7 @@ function render(){
   html+='<div class="topbar">'+
     '<div class="topbar-title">Pipeline de leads</div>'+
     '<div class="search-wrap"><span class="search-icon">🔍</span><input class="search-inp" id="top-search" placeholder="Buscar lead..." value="'+esc(lq)+'"></div>'+
+    clinicSelHTML()+
     '<select class="filter-sel" id="top-status"><option value="">Todos os status</option>'+STATUSES.map(function(s){return'<option value="'+esc(s)+'"'+(ls===s?' selected':'')+'>'+esc(COL_LABELS[s]||s)+'</option>';}).join('')+'</select>'+
     '<select class="filter-sel" id="top-temp"><option value="">Temperatura</option>'+['Quente','Morno','Frio'].map(function(t){return'<option'+(lt===t?' selected':'')+'>'+t+'</option>';}).join('')+'</select>'+
     '<button class="btn btn-primary btn-sm" id="new-lead-btn">+ Novo Lead</button>'+
@@ -726,6 +757,12 @@ function render(){
   $('content').innerHTML=html;
   bindContentEvents();
 }
+function clinicSelHTML(){
+  var cs=userClinics();
+  if(!getClinics().length)return '';
+  if(cs.length<=1)return '<span class="tag tag-g" style="padding:6px 10px">🏥 '+esc(cs[0]?cs[0].nome:'Sem clínica')+'</span>';
+  return '<select class="filter-sel" id="top-clinic"><option value="">Todas as clínicas</option>'+cs.map(function(c){return'<option value="'+esc(c.id)+'"'+(activeClinic===c.id?' selected':'')+'>'+esc(c.nome)+'</option>';}).join('')+'</select>';
+}
 function setView(v){
   curView=v;
   ['kanban','lista','followup','relatorios','config'].forEach(function(k){
@@ -735,7 +772,7 @@ function setView(v){
 }
 window.setView=setView;
 function applyFilters(){
-  return leads.filter(function(l){
+  return vl().filter(function(l){
     if(ls&&l.status!==ls)return false;
     if(lt&&l.temperatura!==lt)return false;
     if(lq){var h=(l.nome+l.telefone+l.dor+l.objecoes+l.notas+(l.origem||'')).toLowerCase();if(h.indexOf(lq.toLowerCase())<0)return false;}
@@ -744,12 +781,12 @@ function applyFilters(){
 }
 // ── METRICS ───────────────────────────────────────────────────
 function metricsHTML(){
-  var total=leads.length;
-  var aguard=leads.filter(function(l){return l.status==='Aguardando Resposta';}).length;
-  var semresp=leads.filter(function(l){return l.status==='Sem Resposta';}).length;
-  var quentes=leads.filter(function(l){return l.temperatura==='Quente';}).length;
-  var fuHoje=leads.filter(isFollowDue).length;
-  var potencial=leads.filter(function(l){return l.status!=='Lead Perdido';}).reduce(function(s,l){return s+(parseFloat(l.valor)||0);},0);
+  var total=vl().length;
+  var aguard=vl().filter(function(l){return l.status==='Aguardando Resposta';}).length;
+  var semresp=vl().filter(function(l){return l.status==='Sem Resposta';}).length;
+  var quentes=vl().filter(function(l){return l.temperatura==='Quente';}).length;
+  var fuHoje=vl().filter(isFollowDue).length;
+  var potencial=vl().filter(function(l){return l.status!=='Lead Perdido';}).reduce(function(s,l){return s+(parseFloat(l.valor)||0);},0);
   return'<div class="metrics">'+
     '<div class="metric-card"><div class="metric-label">TOTAL</div><div class="metric-value">'+total+'</div></div>'+
     '<div class="metric-card"><div class="metric-label">AGUARDANDO</div><div class="metric-value">'+aguard+'</div></div>'+
@@ -823,7 +860,7 @@ function listaHTML(filtered){
 }
 // ── FOLLOW-UP ─────────────────────────────────────────────────
 function followupHTML(){
-  var due=leads.filter(isFollowDue).sort(function(a,b){
+  var due=vl().filter(isFollowDue).sort(function(a,b){
     var o={Quente:0,Morno:1,Frio:2};return(o[a.temperatura]||0)-(o[b.temperatura]||0);
   });
   if(!due.length)return'<div class="fu-wrap"><div class="empty"><div style="font-size:36px;margin-bottom:10px">✅</div><h3>Sem follow-ups pendentes!</h3><p>Ótimo trabalho!</p></div></div>';
@@ -844,22 +881,22 @@ function followupHTML(){
 }
 // ── RELATÓRIOS ────────────────────────────────────────────────
 function relatoriosHTML(){
-  var total=leads.length;
+  var total=vl().length;
   var byStatus={};STATUSES.forEach(function(s){byStatus[s]=0;});
-  leads.forEach(function(l){byStatus[l.status]=(byStatus[l.status]||0)+1;});
-  var fechados=leads.filter(function(l){return l.status==='Fechado';});
-  var perdidos=leads.filter(function(l){return l.status==='Lead Perdido';});
+  vl().forEach(function(l){byStatus[l.status]=(byStatus[l.status]||0)+1;});
+  var fechados=vl().filter(function(l){return l.status==='Fechado';});
+  var perdidos=vl().filter(function(l){return l.status==='Lead Perdido';});
   var receita=fechados.reduce(function(s,l){return s+(parseFloat(l.valor)||0);},0);
-  var pipeline=leads.filter(function(l){return l.status!=='Lead Perdido';}).reduce(function(s,l){return s+(parseFloat(l.valor)||0);},0);
+  var pipeline=vl().filter(function(l){return l.status!=='Lead Perdido';}).reduce(function(s,l){return s+(parseFloat(l.valor)||0);},0);
   var ticket=fechados.length?Math.round(receita/fechados.length):0;
   var taxaConv=total?Math.round((fechados.length/total)*100):0;
-  var dores={};leads.forEach(function(l){var d=l.tratamento||l.dor;if(d){dores[d]=(dores[d]||0)+1;}});
+  var dores={};vl().forEach(function(l){var d=l.tratamento||l.dor;if(d){dores[d]=(dores[d]||0)+1;}});
   var topDores=Object.keys(dores).map(function(k){return{k:k,v:dores[k]};}).sort(function(a,b){return b.v-a.v;}).slice(0,6);
-  var objs={};leads.forEach(function(l){if(!l.objecoes)return;l.objecoes.split(',').forEach(function(o){var t=o.trim();if(t)objs[t]=(objs[t]||0)+1;});});
+  var objs={};vl().forEach(function(l){if(!l.objecoes)return;l.objecoes.split(',').forEach(function(o){var t=o.trim();if(t)objs[t]=(objs[t]||0)+1;});});
   var topObjs=Object.keys(objs).map(function(k){return{k:k,v:objs[k]};}).sort(function(a,b){return b.v-a.v;}).slice(0,6);
-  var origens={};leads.forEach(function(l){if(l.origem)origens[l.origem]=(origens[l.origem]||0)+1;});
+  var origens={};vl().forEach(function(l){if(l.origem)origens[l.origem]=(origens[l.origem]||0)+1;});
   var topOrigens=Object.keys(origens).map(function(k){return{k:k,v:origens[k]};}).sort(function(a,b){return b.v-a.v;}).slice(0,5);
-  var esq=leads.filter(function(l){return l.status!=='Fechado'&&l.status!=='Lead Perdido'&&dsince(l.ultimoFollowUp||l.primeiroContato)>7;}).sort(function(a,b){return dsince(b.ultimoFollowUp||b.primeiroContato)-dsince(a.ultimoFollowUp||a.primeiroContato);});
+  var esq=vl().filter(function(l){return l.status!=='Fechado'&&l.status!=='Lead Perdido'&&dsince(l.ultimoFollowUp||l.primeiroContato)>7;}).sort(function(a,b){return dsince(b.ultimoFollowUp||b.primeiroContato)-dsince(a.ultimoFollowUp||a.primeiroContato);});
   var BARS=['#E8520A','#d4a017','#2563eb','#7c3aed','#16a34a','#4a7fa5'];
   function kpi(label,val,sub,color,icon){
     return'<div class="rep-card"><div class="rep-title">'+icon+' '+esc(label)+'</div>'+
@@ -927,11 +964,31 @@ function configHTML(){
     '<label style="font-size:12px;font-weight:600;color:var(--text2);display:block;margin-bottom:5px">URL do Apps Script</label>'+
     '<input type="url" id="gs-url-input" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--rs);padding:9px;font-family:\'JetBrains Mono\',monospace;font-size:12px;color:var(--text);outline:none;margin-bottom:12px" value="'+esc(saved)+'">'+
     '<div style="display:flex;gap:8px"><button class="btn btn-primary btn-sm" id="save-gs-btn">Salvar e Testar</button><button class="btn btn-ghost btn-sm" id="clear-gs-btn">Desconectar</button></div>'+
-    '<div id="gs-status"></div></div></div>';
+    '<div id="gs-status"></div></div>'+clinicsConfigHTML()+usersConfigHTML()+'</div>';
 }
+function clinicsConfigHTML(){
+  if(!currentUser||currentUser.role!=='gestor')return '';
+  var cs=getClinics();
+  var rows=cs.map(function(c){
+    var link='https://wa.me/'+c.whats+'?text='+encodeURIComponent('Olá! Vim pelo site e gostaria de saber mais sobre os tratamentos da '+c.nome+'.');
+    return'<div style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>'+esc(c.nome)+'</strong><button class="btn btn-danger btn-sm" data-delclinic="'+esc(c.id)+'">Remover</button></div><div style="font-size:12px;color:var(--text2);margin:3px 0">WhatsApp: +'+esc(c.whats)+'</div><div style="display:flex;gap:6px"><input class="fi" readonly value="'+esc(link)+'"><button class="btn btn-ghost btn-sm" data-copylink="'+esc(link)+'">Copiar</button></div></div>';
+  }).join('')||'<div style="color:var(--text3);font-size:12.5px;margin-bottom:10px">Nenhuma clínica cadastrada.</div>';
+  return'<div class="config-card"><h2>🏥 Clínicas e WhatsApp</h2><p>Cadastre cada clínica com seu número. O link de captação leva o paciente direto ao WhatsApp dela.</p>'+rows+'<div class="fg2"><input class="fi" id="cl-nome" placeholder="Nome da clínica"><input class="fi" id="cl-whats" placeholder="WhatsApp com DDD (61999990000)"></div><div style="margin-top:8px"><button class="btn btn-primary btn-sm" id="add-clinic-btn">+ Adicionar clínica</button></div></div>';
+}
+function usersConfigHTML(){
+  if(!currentUser||currentUser.role!=='gestor')return '';
+  var cs=getClinics();
+  var rows=getUsers().map(function(u){
+    var boxes=u.role==='gestor'?'<span style="font-size:12px;color:var(--text3)">Acesso a todas as clínicas</span>':cs.map(function(c){return'<label style="font-size:12px;margin-right:10px"><input type="checkbox" data-uclinic="'+esc(u.id)+'|'+esc(c.id)+'"'+((u.clinicas||[]).indexOf(c.id)>=0?' checked':'')+'> '+esc(c.nome)+'</label>';}).join('')||'<span style="font-size:12px;color:var(--text3)">Cadastre clínicas primeiro</span>';
+    return'<div style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>'+esc(u.name)+'</strong><div style="font-size:11.5px;color:var(--text3)">'+esc(u.email)+'</div></div><select class="fsi" style="width:150px" data-urole="'+esc(u.id)+'"><option value="recepcao"'+(u.role==='recepcao'?' selected':'')+'>Recepção</option><option value="fisio"'+(u.role==='fisio'?' selected':'')+'>Fisioterapeuta</option><option value="gestor"'+(u.role==='gestor'?' selected':'')+'>Gestor</option></select></div><div style="margin-top:8px">'+boxes+'</div></div>';
+  }).join('');
+  return'<div class="config-card"><h2>👥 Usuários e permissões</h2><p>Defina a função e as clínicas que cada usuário pode acessar. Gestor vê todas.</p>'+rows+'</div>';
+}
+function refreshSelf(){if(!currentUser)return;var f=getUsers().find(function(u){return u.id===currentUser.id;});if(f){currentUser=f;saveSession(f);}}
 // ── BIND EVENTS ───────────────────────────────────────────────
 function bindContentEvents(){
   var ts=$('top-search');if(ts)ts.addEventListener('input',function(){lq=this.value;render();});
+  var tcl=$('top-clinic');if(tcl)tcl.addEventListener('change',function(){activeClinic=this.value;try{localStorage.setItem(ACTIVE_KEY,activeClinic);}catch(e){}render();});
   var tss=$('top-status');if(tss)tss.addEventListener('change',function(){ls=this.value;render();});
   var tst=$('top-temp');if(tst)tst.addEventListener('change',function(){lt=this.value;render();});
   var nl=$('new-lead-btn');if(nl)nl.addEventListener('click',function(){openModal(null);});
@@ -978,6 +1035,29 @@ function bindContentEvents(){
       setSyncStatus('ok','Conectado');if(data&&data.leads&&data.leads.length){leads=data.leads;render();}toast('Conectado!','ok');
     }).catch(function(e){st.innerHTML='<div class="config-status err" style="margin-top:10px">⚠ Erro: '+esc(e.message)+'</div>';setSyncStatus('err','Erro');});
   });
+  var acb=$('add-clinic-btn');
+  if(acb)acb.addEventListener('click',function(){
+    var nome=$('cl-nome').value.trim(),w=$('cl-whats').value.replace(/\D/g,'');
+    if(!nome||w.length<10){toast('Informe nome e WhatsApp com DDD','err');return;}
+    if(w.length<=11)w='55'+w;
+    var cs=getClinics();cs.push({id:'c'+uid(),nome:nome,whats:w});saveClinics(cs);render();toast('Clínica adicionada','ok');
+  });
+  document.querySelectorAll('[data-delclinic]').forEach(function(b){b.addEventListener('click',function(){
+    var id=b.getAttribute('data-delclinic');
+    showConfirm('Remover clínica','Os leads dela ficarão sem clínica. Continuar?',function(){saveClinics(getClinics().filter(function(c){return c.id!==id;}));if(activeClinic===id)activeClinic='';render();});
+  });});
+  document.querySelectorAll('[data-copylink]').forEach(function(b){b.addEventListener('click',function(){navigator.clipboard.writeText(b.getAttribute('data-copylink')).then(function(){toast('Link copiado!','ok');});});});
+  document.querySelectorAll('[data-urole]').forEach(function(sel){sel.addEventListener('change',function(){
+    var us=getUsers(),u=us.find(function(x){return x.id===sel.getAttribute('data-urole');});if(!u)return;
+    u.role=sel.value;saveUsers(us);refreshSelf();render();toast('Função atualizada','ok');
+  });});
+  document.querySelectorAll('[data-uclinic]').forEach(function(cb){cb.addEventListener('change',function(){
+    var pr=cb.getAttribute('data-uclinic').split('|');
+    var us=getUsers(),u=us.find(function(x){return x.id===pr[0];});if(!u)return;
+    u.clinicas=(u.clinicas||[]).filter(function(i){return i!==pr[1];});
+    if(cb.checked)u.clinicas.push(pr[1]);
+    saveUsers(us);refreshSelf();toast('Permissão atualizada','ok');
+  });});
   var cgb=$('clear-gs-btn');if(cgb)cgb.addEventListener('click',function(){setGsUrl('');setSyncStatus('','Local');toast('Desconectado','info');});
 }
 // ── MODAL ─────────────────────────────────────────────────────
@@ -988,6 +1068,10 @@ function openModal(id){
   $('m-sub').textContent=l?'ID: '+l.id:'';
   $('f-nome').value=l&&l.nome||'';
   $('f-tel').value=l&&l.telefone||'';
+  var cs=userClinics();
+  $('clinic-fg').style.display=getClinics().length?'flex':'none';
+  $('f-clinica').innerHTML=(cs.length===1?'':'<option value="">Selecione...</option>')+cs.map(function(c){return'<option value="'+esc(c.id)+'">'+esc(c.nome)+'</option>';}).join('');
+  $('f-clinica').value=(l&&l.clinicaId)||activeClinic||(cs.length===1?cs[0].id:'');
   $('f-origem').value=l&&l.origem||'';
   $('f-trat').value=l&&l.tratamento||'';
   $('f-dor').value=l&&l.dor||'';
@@ -1014,7 +1098,7 @@ function openModal(id){
 window.openModal=openModal;
 function closeModal(){$('ovl').classList.remove('open');editId=null;}
 function clearFieldErrors(){
-  ['nome','tel','origem','trat','val'].forEach(function(f){
+  ['nome','tel','origem','trat','val','clinica'].forEach(function(f){
     var fi=$('f-'+f);var er=$('err-'+f);
     if(fi)fi.classList.remove('err');if(er)er.classList.remove('show');
   });
@@ -1026,6 +1110,7 @@ function validateLead(){
     if(!val){if(el)el.classList.add('err');var er=$('err-'+errId||'err-'+fieldId);if(er)er.classList.add('show');ok=false;}
     else{if(el)el.classList.remove('err');var er=$('err-'+errId||'err-'+fieldId);if(er)er.classList.remove('show');}
   }
+  if(getClinics().length)check('clinica','clinica');
   check('nome','nome');check('tel','tel');check('origem','origem');check('trat','trat');
   var valEl=$('f-val');var valV=valEl?valEl.value.trim():'';
   if(!valV){if(valEl)valEl.classList.add('err');var er=$('err-val');if(er)er.classList.add('show');ok=false;}
@@ -1051,7 +1136,7 @@ function saveLead(){
   if(!validateLead()){toast('Preencha os campos obrigatórios','err');return;}
   var data={
     nome:$('f-nome').value.trim(),telefone:$('f-tel').value.trim(),
-    origem:$('f-origem').value,tratamento:$('f-trat').value,
+    clinicaId:getClinics().length?$('f-clinica').value:'',origem:$('f-origem').value,tratamento:$('f-trat').value,
     dor:$('f-dor').value,objecoes:$('f-obj').value,
     status:$('f-status').value,temperatura:$('f-temp').value,
     responsavel:$('f-resp').value,valor:parseFloat($('f-val').value)||0,

@@ -442,13 +442,13 @@ html,body{height:100%;font-family:'Inter',sans-serif;background:var(--bg);color:
         <div class="ai-panel">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;font-weight:600"><div class="ai-spark">✦</div>Gerador WhatsApp</div>
           <div class="ai-key-row">
-            <input class="ai-key-inp" type="password" id="api-key" placeholder="sk-ant-... (sua chave Anthropic)">
+            <div style="flex:1;font-size:12px;color:var(--text3);align-self:center">IA integrada — nenhuma chave necessária</div>
             <button class="btn btn-ai btn-sm" id="gen-btn">Gerar</button>
           </div>
           <div class="ai-out" id="ai-out" style="display:none"></div>
           <div class="ai-btns" id="ai-btns" style="display:none">
             <button class="btn btn-ghost btn-sm" id="copy-btn">📋 Copiar</button>
-            <button class="btn btn-ghost btn-sm" id="wa-btn">💬 WhatsApp</button>
+            <button class="btn btn-ghost btn-sm" id="wa-btn">💬 Abrir WhatsApp</button><button class="btn btn-primary btn-sm" id="zsend-btn">📤 Enviar (nº da clínica)</button>
           </div>
         </div>
       </div>
@@ -486,13 +486,13 @@ html,body{height:100%;font-family:'Inter',sans-serif;background:var(--bg);color:
     <div class="mbody">
       <div class="ai-panel">
         <div class="ai-key-row">
-          <input class="ai-key-inp" type="password" id="qai-key" placeholder="sk-ant-...">
+          <div style="flex:1;font-size:12px;color:var(--text3);align-self:center">IA integrada — nenhuma chave necessária</div>
           <button class="btn btn-ai btn-sm" id="qai-gen-btn">Gerar</button>
         </div>
         <div class="ai-out" id="qai-out" style="display:none"></div>
         <div class="ai-btns" id="qai-btns" style="display:none">
           <button class="btn btn-ghost btn-sm" id="qai-copy-btn">📋 Copiar</button>
-          <button class="btn btn-ghost btn-sm" id="qai-wa-btn">💬 WhatsApp</button>
+          <button class="btn btn-ghost btn-sm" id="qai-wa-btn">💬 Abrir WhatsApp</button><button class="btn btn-primary btn-sm" id="qai-zsend-btn">📤 Enviar (nº da clínica)</button>
           <button class="btn btn-ghost btn-sm" id="qai-edit-btn">✎ Editar Lead</button>
         </div>
       </div>
@@ -963,9 +963,11 @@ function anonLead(){
   });
 }
 // ── IA ────────────────────────────────────────────────────────
-function callClaude(key,content,max){
-  return fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:AI_MODEL,max_tokens:max||500,messages:[{role:'user',content:content}]})})
-    .then(function(r){return r.json();}).then(function(d){if(d.error)throw new Error(d.error.message);return d.content&&d.content[0]&&d.content[0].text||'';});
+async function callAI(prompt,image,max){
+  var body={prompt:prompt,max_tokens:max||500};if(image)body.image=image;
+  var r=await sb.functions.invoke('ai-assist',{body:body});
+  if(r.error){var msg=r.error.message;try{var j=await r.error.context.json();if(j&&j.error)msg=j.error;}catch(e){}throw new Error(msg);}
+  return (r.data&&r.data.text)||'';
 }
 function applyAI(txt){
   var j=JSON.parse(txt.replace(/```json|```/g,'').trim());
@@ -976,54 +978,54 @@ var AI_SCHEMA='Retorne SOMENTE um JSON válido: {"nome":"","telefone":"","origem
 $('ai-intake-btn').addEventListener('click',function(){
   var text=$('ai-intake-text').value.trim(),file=$('ai-intake-file').files[0];
   if(!text&&!file){toast('Cole um texto ou anexe uma imagem','err');return;}
-  var key=($('api-key').value||'').trim();if(!key){toast('Insira sua chave Anthropic no campo abaixo','err');return;}
   var btn=$('ai-intake-btn');btn.innerHTML='<span class="spin"></span>';btn.disabled=true;
   var head='Você é um assistente de CRM de uma clínica de fisioterapia pélvica. Extraia os dados do lead. ';
   function done(txt){try{applyAI(txt);toast('Campos preenchidos pela IA! Confira antes de salvar.','ok');}catch(e){toast('Não foi possível extrair os dados. Tente com mais detalhes.','err');}}
   function fail(e){toast('Erro na IA: '+e.message,'err');}
   function fin(){btn.innerHTML='Analisar';btn.disabled=false;}
-  if(file){var rd=new FileReader();rd.onload=function(ev){callClaude(key,[{type:'image',source:{type:'base64',media_type:file.type,data:ev.target.result.split(',')[1]}},{type:'text',text:head+'Analise a imagem (conversa, formulário etc).\n'+AI_SCHEMA}]).then(done).catch(fail).then(fin);};rd.readAsDataURL(file);}
-  else callClaude(key,head+AI_SCHEMA+'\n\nCONTEÚDO:\n'+text).then(done).catch(fail).then(fin);
+  if(file){var rd=new FileReader();rd.onload=function(ev){callAI(head+'Analise a imagem (conversa, formulário etc).\n'+AI_SCHEMA,{media_type:file.type,data:ev.target.result.split(',')[1]},500).then(done).catch(fail).then(fin);};rd.readAsDataURL(file);}
+  else callAI(head+AI_SCHEMA+'\n\nCONTEÚDO:\n'+text,null,500).then(done).catch(fail).then(fin);
 });
 function buildPrompt(l){
   var days=dsince(l.ultimo_follow_up||l.primeiro_contato);
   return'Você é atendente empática da clínica '+(clinicName(l.clinica_id)||'Pelvic Funcional')+' (fisioterapia pélvica). Gere mensagem de WhatsApp.\n\nDADOS:\n- Nome: '+l.nome+'\n- Tratamento: '+(l.tratamento||'não informado')+'\n- Dor: '+(l.dor||'não informada')+'\n- Objeções: '+(l.objecoes||'nenhuma')+'\n- Status: '+l.status+' | Temperatura: '+l.temperatura+'\n- Origem: '+(l.origem||'não informada')+'\n- Próxima ação: '+(l.proxima_acao||'não definida')+'\n- Dias sem contato: '+days+'\n- Notas: '+(l.notas||'nenhuma')+'\n\nREGRAS: comece com o primeiro nome, tom empático e consultivo, máximo 5 linhas, CTA claro, só cite preço se objeção for preço, máximo 2 emojis, português natural sem markdown.\n\nEscreva SOMENTE a mensagem.';
 }
-function runAI(key,prompt,outEl,btnsEl,onDone){
-  outEl.style.display='block';outEl.textContent='';btnsEl.style.display='none';var msg='';
-  fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:AI_MODEL,max_tokens:300,stream:true,messages:[{role:'user',content:prompt}]})})
-  .then(function(res){
-    if(!res.ok)return res.json().then(function(e){throw new Error(e.error&&e.error.message||'Erro');});
-    var reader=res.body.getReader(),dec=new TextDecoder(),buf='';
-    function read(){return reader.read().then(function(r){
-      if(r.done){btnsEl.style.display='flex';toast('Mensagem gerada!','ok');if(onDone)onDone(msg);return;}
-      buf+=dec.decode(r.value,{stream:true});var lines=buf.split('\n');buf=lines.pop();
-      lines.forEach(function(line){if(line.indexOf('data: ')!==0)return;var d=line.slice(6);if(d==='[DONE]')return;try{var p=JSON.parse(d);if(p.type==='content_block_delta'&&p.delta&&p.delta.text){msg+=p.delta.text;outEl.textContent=msg;}}catch(e){}});
-      return read();});}
-    return read();
+function runAI(prompt,outEl,btnsEl,onDone){
+  outEl.style.display='block';outEl.textContent='Gerando…';btnsEl.style.display='none';
+  callAI(prompt,null,300).then(function(msg){
+    outEl.textContent=msg;btnsEl.style.display='flex';toast('Mensagem gerada!','ok');if(onDone)onDone(msg);
   }).catch(function(e){outEl.textContent='Erro: '+e.message;toast('Erro ao gerar','err');if(onDone)onDone('');});
 }
 $('gen-btn').addEventListener('click',function(){
-  var key=$('api-key').value.trim();if(!key){toast('Insira sua chave Anthropic','err');return;}
   var l=editId?leads.find(function(x){return x.id===editId;}):null;
   if(!l)l={nome:$('f-nome').value||'Paciente',clinica_id:$('f-clinica').value,dor:$('f-dor').value,tratamento:$('f-trat').value,objecoes:$('f-obj').value,status:$('f-status').value,temperatura:$('f-temp').value,proxima_acao:$('f-acao').value,notas:$('f-notas').value,origem:$('f-origem').value,ultimo_follow_up:$('f-pc').value};
   var btn=$('gen-btn');btn.innerHTML='<span class="spin"></span>';btn.disabled=true;
-  runAI(key,buildPrompt(l),$('ai-out'),$('ai-btns'),function(m){aiMsg=m;btn.innerHTML='Gerar';btn.disabled=false;});
+  runAI(buildPrompt(l),$('ai-out'),$('ai-btns'),function(m){aiMsg=m;btn.innerHTML='Gerar';btn.disabled=false;});
 });
 function openWA(l,msg){window.open('https://wa.me/'+(l&&l.telefone?waNum(l.telefone):'')+'?text='+encodeURIComponent(msg),'_blank');}
+function sendZ(l,msg){
+  if(!l||!l.id){toast('Salve o lead antes de enviar','err');return;}
+  if(!msg){toast('Gere ou escreva a mensagem primeiro','err');return;}
+  showConfirm('Enviar pelo WhatsApp da clínica','Enviar esta mensagem para '+l.nome+' usando o número da clínica '+(clinicName(l.clinica_id)||'')+'?',async function(){
+    var r=await sb.functions.invoke('zapi-send',{body:{lead_id:l.id,message:msg}});
+    if(r.error){var m=r.error.message;try{var j=await r.error.context.json();if(j&&j.error)m=j.error;}catch(e){}toast('Erro: '+m,'err');return;}
+    toast('Mensagem enviada','ok');await loadLeads();
+  });
+}
+$('zsend-btn').addEventListener('click',function(){sendZ(editId?leads.find(function(x){return x.id===editId;}):null,aiMsg);});
+$('qai-zsend-btn').addEventListener('click',function(){sendZ(leads.find(function(x){return x.id===qaiLeadId;}),qaiMsg);});
 $('copy-btn').addEventListener('click',function(){if(!aiMsg)return;navigator.clipboard.writeText(aiMsg).then(function(){toast('Copiado!','ok');});});
 $('wa-btn').addEventListener('click',function(){if(!aiMsg)return;openWA(editId?leads.find(function(x){return x.id===editId;}):null,aiMsg);});
 function openQAI(id){
   qaiLeadId=id;qaiMsg='';var l=leads.find(function(x){return x.id===id;});if(!l)return;
   $('qai-title').textContent='Msg para '+l.nome.split(' ')[0];$('qai-sub').textContent=l.tratamento||'';
   $('qai-out').style.display='none';$('qai-btns').style.display='none';$('qai-out').textContent='';
-  var mk=$('api-key');if(mk&&mk.value)$('qai-key').value=mk.value;$('qai-ovl').classList.add('open');
+  $('qai-ovl').classList.add('open');
 }
 $('qai-gen-btn').addEventListener('click',function(){
-  var key=$('qai-key').value.trim();if(!key){toast('Insira sua chave Anthropic','err');return;}
   var l=leads.find(function(x){return x.id===qaiLeadId;});if(!l)return;
   var btn=$('qai-gen-btn');btn.innerHTML='<span class="spin"></span>';btn.disabled=true;
-  runAI(key,buildPrompt(l),$('qai-out'),$('qai-btns'),function(m){qaiMsg=m;btn.innerHTML='Gerar';btn.disabled=false;});
+  runAI(buildPrompt(l),$('qai-out'),$('qai-btns'),function(m){qaiMsg=m;btn.innerHTML='Gerar';btn.disabled=false;});
 });
 $('qai-copy-btn').addEventListener('click',function(){if(!qaiMsg)return;navigator.clipboard.writeText(qaiMsg).then(function(){toast('Copiado!','ok');});});
 $('qai-wa-btn').addEventListener('click',function(){if(!qaiMsg)return;openWA(leads.find(function(x){return x.id===qaiLeadId;}),qaiMsg);});
